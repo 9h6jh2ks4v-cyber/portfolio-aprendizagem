@@ -78,6 +78,7 @@
 
   /* ---- próximo passo ---- */
   .passo-obj{ font-size:.82rem; color:var(--muted); }
+  .card-cab h2.dest.rever{ color:var(--muted); }
   .passo-texto{ font-size:1.3rem; font-weight:600; line-height:1.3; letter-spacing:-.015em; margin:6px 0 8px; text-wrap:pretty; }
   .segs{ display:flex; gap:5px; margin:10px 0 2px; }
   .segs i{ flex:1; height:6px; border-radius:3px; background:var(--line); }
@@ -307,7 +308,7 @@
   <section class="ecra" id="ecra-painel" role="tabpanel" tabindex="-1" aria-label="Painel">
     <div class="card">
       <div class="card-cab">
-        <h2 class="dest">Próximo passo pequeno</h2>
+        <h2 class="dest" id="passo-rotulo">Próximo passo pequeno</h2>
         <span class="mono nota" id="passo-progresso"></span>
       </div>
       <div id="passo-corpo">
@@ -319,6 +320,16 @@
           <button class="acao" id="btn-passo-feito" type="button">✓ Feito</button>
           <button class="acao sec" id="btn-passo-outro" type="button">Outro</button>
         </div>
+      </div>
+      <div id="rev-corpo" hidden>
+        <div class="passo-obj" id="rev-obj"></div>
+        <div class="passo-texto" id="rev-texto"></div>
+        <div><span class="etiq">recupera de memória — só depois confere</span></div>
+        <div class="linha">
+          <button class="acao" id="btn-rev-lembrei" type="button">✓ Lembrava-me</button>
+          <button class="acao sec" id="btn-rev-conferi" type="button">Tive de conferir</button>
+        </div>
+        <button class="link" id="btn-rev-adiar" type="button">Hoje não — mostrar o próximo passo</button>
       </div>
       <div id="passo-vazio" hidden></div>
       <button class="link" id="btn-passo-desfazer" type="button" hidden>Desfazer o último «feito»</button>
@@ -473,7 +484,7 @@
       <input type="file" id="inp-ficheiro" accept=".json,application/json" hidden>
       <p class="bloco-mono" id="info-dados"></p>
     </div>
-    <p class="nota-mono" style="text-align:center">v1 · a seguir: revisões espaçadas +2/+6 semanas</p>
+    <p class="nota-mono" style="text-align:center">v2 · revisões espaçadas ativas · a seguir: verificação de mudança a 4 semanas</p>
     <button class="acao sec" id="btn-voltar" type="button">← Voltar ao Painel</button>
   </section>
 
@@ -553,6 +564,13 @@ let storageOk = true;
 
 function anoAtual(){ return new Date().getFullYear(); }
 
+function somarDias(dataISO, n){
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dataISO || ''));
+  const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + n) : new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' +
+    String(d.getDate()).padStart(2, '0');
+}
+
 function novoId(){
   return (crypto && crypto.randomUUID) ? crypto.randomUUID()
     : 'id-' + Date.now() + '-' + Math.floor(Math.random() * 1e9);
@@ -616,6 +634,13 @@ function migrar(bruto){
       texto: String(p.texto || '(sem texto)'),
       feito: !!p.feito,
       feitoEm: p.feitoEm || null
+    })),
+    revisoes: (Array.isArray(o.revisoes) ? o.revisoes.filter(r => typeof r === 'object' && r !== null) : []).map(r => Object.assign({}, r, {
+      id: idUnico(r.id),
+      em: String(r.em || ''),
+      feita: !!r.feita,
+      feitaEm: r.feitaEm || null,
+      resultado: r.resultado || null
     }))
   }));
   d.activities = d.activities.map(a => Object.assign({}, a, {
@@ -642,15 +667,20 @@ function migrar(bruto){
   return d;
 }
 
+const EXEMPLO_TITULO = 'Exemplo — Fluência na escala NIHSS';
+const EXEMPLO_PASSOS = [
+  'Fazer o meu cartão de bolso da NIHSS — de memória primeiro, conferir depois (25 min)',
+  'Aplicar a NIHSS a 1 doente real e comparar com a neurologia (±2 pontos)',
+  'Ensinar o método a um interno (15 min)'
+];
+
 function semear(d){
+  const exemploId = novoId();
+  d.flags.exemploId = exemploId;
   d.objectives.push({
-    id: novoId(),
-    titulo: 'Exemplo — Fluência na escala NIHSS',
-    passos: [
-      { id: novoId(), texto: 'Fazer o meu cartão de bolso da NIHSS — de memória primeiro, conferir depois (25 min)', feito: false, feitoEm: null },
-      { id: novoId(), texto: 'Aplicar a NIHSS a 1 doente real e comparar com a neurologia (±2 pontos)', feito: false, feitoEm: null },
-      { id: novoId(), texto: 'Ensinar o método a um interno (15 min)', feito: false, feitoEm: null }
-    ]
+    id: exemploId,
+    titulo: EXEMPLO_TITULO,
+    passos: EXEMPLO_PASSOS.map(t => ({ id: novoId(), texto: t, feito: false, feitoEm: null }))
   });
   d.inbox.push({
     id: novoId(),
@@ -811,11 +841,85 @@ function extrairDuracao(texto){
   return m ? { texto: texto.slice(0, m.index).trim(), etiq: m[1].trim() } : { texto: texto, etiq: '' };
 }
 
+/* ---------- revisões espaçadas (+2 / +6 semanas) ---------- */
+
+let revisoesAdiadas = false; // «hoje não» — só nesta sessão
+
+/* Ao concluir um objetivo, agenda recuperação de memória a +14 e +42 dias
+   a partir de HOJE (efeito de teste contra a curva do esquecimento). Só
+   bloqueia se ainda houver revisões pendentes dentro do prazo — desfazer e
+   refazer não duplica, mas reconcluir um objetivo antigo volta a treinar. */
+function agendarRevisoesSeCompleto(o){
+  if (!o || !o.passos.length || o.passos.some(p => !p.feito)) return false;
+  const limite = somarDias(hoje(), -28);
+  if ((o.revisoes || []).some(r => !r.feita && r.em && r.em >= limite)) return false;
+  o.revisoes = (o.revisoes || []).concat([
+    { id: novoId(), em: somarDias(hoje(), 14), feita: false, feitaEm: null, resultado: null },
+    { id: novoId(), em: somarDias(hoje(), 42), feita: false, feitaEm: null, resultado: null }
+  ]);
+  return true;
+}
+
+/* Revisões vencidas há mais de 4 semanas expiram em silêncio — a fila não
+   acumula culpa. Só objetivos atualmente completos entram. */
+function revisoesDevidas(){
+  const h = hoje();
+  const limite = somarDias(h, -28);
+  const lista = [];
+  dados.objectives.forEach(o => {
+    if (!o.passos.length || o.passos.some(p => !p.feito)) return;
+    (o.revisoes || []).forEach(r => {
+      if (!r.feita && r.em && r.em <= h && r.em >= limite) lista.push({ o: o, r: r });
+    });
+  });
+  lista.sort((a, b) => a.r.em.localeCompare(b.r.em));
+  return lista;
+}
+
+/* O objetivo-exemplo sai de cena sozinho quando o primeiro objetivo real
+   nasce — mas só se estiver mesmo intacto: título e passos exatamente como
+   semeados, nada feito nem desfeito. Tocado ou reescrito, é do utilizador. */
+function removerExemploIntacto(excetoId){
+  const ex = dados.objectives.find(o =>
+    o.id !== excetoId &&
+    o.titulo === EXEMPLO_TITULO &&
+    o.passos.length === EXEMPLO_PASSOS.length &&
+    o.passos.every((p, i) =>
+      !p.feito && !p.feitoEm && !p.feitoEmAnterior && p.texto === EXEMPLO_PASSOS[i]));
+  if (ex){
+    dados.objectives = dados.objectives.filter(o => o.id !== ex.id);
+    delete dados.flags.exemploId;
+  }
+}
+
 function renderPasso(){
   const corpo = document.getElementById('passo-corpo');
   const vazio = document.getElementById('passo-vazio');
-  const o = passoAtual();
+  const rev = document.getElementById('rev-corpo');
+  const rotulo = document.getElementById('passo-rotulo');
   document.getElementById('btn-passo-desfazer').hidden = !ultimoFeito;
+  // Opção A: uma fila só — havendo revisão vencida, é ela o trabalho do dia.
+  const devidas = revisoesAdiadas ? [] : revisoesDevidas();
+  if (devidas.length){
+    corpo.hidden = true;
+    vazio.hidden = true;
+    rev.hidden = false;
+    document.getElementById('btn-passo-desfazer').hidden = true; // uma coisa de cada vez
+    rotulo.textContent = 'Rever';
+    rotulo.classList.add('rever');
+    document.getElementById('passo-progresso').textContent =
+      devidas.length > 1 ? devidas.length + ' a rever' : '';
+    const alvo = devidas[0];
+    const fim = alvo.o.passos.map(p => p.feitoEm || '').sort().pop();
+    document.getElementById('rev-obj').textContent =
+      'Concluíste' + (fim ? ' a ' + fim : '') + ' — de memória, o essencial de:';
+    document.getElementById('rev-texto').textContent = alvo.o.titulo;
+    return;
+  }
+  rev.hidden = true;
+  rotulo.textContent = 'Próximo passo pequeno';
+  rotulo.classList.remove('rever');
+  const o = passoAtual();
   if (!o){
     corpo.hidden = true;
     vazio.hidden = false;
@@ -902,9 +1006,15 @@ function renderTudo(){
         const pct = o.passos.length ? (feitos / o.passos.length) * 100 : 0;
         const completo = o.passos.length && feitos === o.passos.length;
         const dataFim = completo ? o.passos.map(p => p.feitoEm || '').sort().pop() : null;
+        const proxRev = completo
+          ? (o.revisoes || [])
+              .filter(r => !r.feita && r.em && r.em >= somarDias(hoje(), -28))
+              .map(r => r.em).sort()[0]
+          : null;
         return '<div class="item"><div class="obj-cab"><b>' + esc(o.titulo) + '</b>' +
           '<button class="mini" type="button" data-editar="' + esc(o.id) + '">Editar</button></div>' +
-          (dataFim ? '<small>concluído a ' + esc(dataFim) + '</small>' : '') +
+          (dataFim ? '<small>concluído a ' + esc(dataFim) +
+            (proxRev ? ' · rever a ' + esc(proxRev) : '') + '</small>' : '') +
           '<div class="obj-prog"><div class="segs">' + segmentos(feitos, o.passos.length) +
           (segmentos(feitos, o.passos.length) ? '' : '<i class="on" style="flex:' + pct +
             '"></i><i style="flex:' + (100 - pct) + '"></i>') +
@@ -1297,12 +1407,15 @@ document.getElementById('btn-passo-feito').addEventListener('click', () => {
   p.feitoEm = hoje();
   ultimoFeito = { objetivoId: o.id, passoId: p.id };
   const feitos = o.passos.filter(x => x.feito).length;
+  const concluiu = agendarRevisoesSeCompleto(o);
   const seguinte = seguinteComPendentes(o.id); // intercalar: avançar de objetivo
   dados.flags.rrAtual = seguinte ? seguinte.id : null;
   dados.flags.rrPassoId = null;
   const ok = guardar();
   renderTudo();
-  if (ok) toast('Passo feito — ' + feitos + ' de ' + o.passos.length + ' em «' + o.titulo + '».');
+  if (ok) toast(concluiu
+    ? 'Objetivo concluído — revisão de memória marcada para +2 e +6 semanas.'
+    : 'Passo feito — ' + feitos + ' de ' + o.passos.length + ' em «' + o.titulo + '».');
 });
 
 document.getElementById('btn-passo-outro').addEventListener('click', () => {
@@ -1346,6 +1459,34 @@ document.getElementById('btn-passo-desfazer').addEventListener('click', () => {
   const ok = guardar();
   renderTudo();
   if (ok) toast('Desfeito.');
+});
+
+function concluirRevisao(resultado){
+  const devidas = revisoesAdiadas ? [] : revisoesDevidas();
+  if (!devidas.length) return;
+  const alvoO = devidas[0].o.id, alvoR = devidas[0].r.id;
+  relerDados();
+  const o = dados.objectives.find(x => x.id === alvoO);
+  const r = o && (o.revisoes || []).find(x => x.id === alvoR);
+  if (!r || r.feita){ renderTudo(); return; }
+  r.feita = true;
+  r.feitaEm = hoje();
+  r.resultado = resultado;
+  if (resultado === 'conferi'){
+    // recuperação falhada encurta o intervalo: nova tentativa em 2 semanas
+    o.revisoes.push({ id: novoId(), em: somarDias(hoje(), 14), feita: false, feitaEm: null, resultado: null });
+  }
+  const ok = guardar();
+  renderTudo();
+  if (ok) toast(resultado === 'lembrei'
+    ? 'Retenção confirmada.'
+    : 'Conferir também ensina — nova revisão daqui a 2 semanas.');
+}
+document.getElementById('btn-rev-lembrei').addEventListener('click', () => concluirRevisao('lembrei'));
+document.getElementById('btn-rev-conferi').addEventListener('click', () => concluirRevisao('conferi'));
+document.getElementById('btn-rev-adiar').addEventListener('click', () => {
+  revisoesAdiadas = true; // sem culpa: volta amanhã, ou nesta sessão não volta
+  renderTudo();
 });
 
 document.getElementById('btn-rascunho').addEventListener('click', () => {
@@ -1393,10 +1534,13 @@ document.getElementById('lista-objetivos').addEventListener('click', e => {
     p.feitoEm = p.feitoEmAnterior || hoje();
     delete p.feitoEmAnterior;
   }
+  const concluiu = p.feito ? agendarRevisoesSeCompleto(o) : false;
   const ok = guardar();
   renderTudo();
   if (ok){
-    if (p.feito){
+    if (concluiu){
+      toast('Objetivo concluído — revisão de memória marcada para +2 e +6 semanas.');
+    } else if (p.feito){
       const feitos = o.passos.filter(x => x.feito).length;
       toast('Passo feito — ' + feitos + ' de ' + o.passos.length + ' em «' + o.titulo + '».');
     } else {
@@ -1449,9 +1593,17 @@ document.getElementById('btn-ed-guardar').addEventListener('click', () => {
     });
     existente.titulo = titulo;
     existente.passos = passos;
+    // apagar o último passo pendente no editor também conclui o objetivo
+    if (agendarRevisoesSeCompleto(existente)){
+      aviso = 'Objetivo concluído — revisão de memória marcada para +2 e +6 semanas.';
+    }
   } else {
-    dados.objectives.push({ id: editor.id || novoId(), titulo: titulo, passos: passos });
+    const idNovo = editor.id || novoId();
+    const novoObj = { id: idNovo, titulo: titulo, passos: passos };
+    dados.objectives.push(novoObj);
+    agendarRevisoesSeCompleto(novoObj);
     if (editor.id) aviso = 'O objetivo tinha sido apagado entretanto — guardei-o de novo.';
+    else removerExemploIntacto(idNovo);
   }
   editor = null;
   const ok = guardar();
@@ -1554,11 +1706,13 @@ document.getElementById('btn-tri-converter').addEventListener('click', () => {
   const idx = dados.inbox.findIndex(x => x.id === d.id);
   if (idx < 0){ renderTudo(); return; }
   dados.inbox.splice(idx, 1);
+  const idNovo = novoId();
   dados.objectives.push({
-    id: novoId(),
+    id: idNovo,
     titulo: d.texto,
     passos: [{ id: novoId(), texto: 'Partir esta dúvida em 3 passos pequenos (10 min)', feito: false, feitoEm: null }]
   });
+  removerExemploIntacto(idNovo);
   const ok = guardar();
   renderTudo();
   if (ok) toast('Convertida em objetivo — afina os passos quando quiseres.');
