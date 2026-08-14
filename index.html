@@ -564,11 +564,18 @@ let storageOk = true;
 
 function anoAtual(){ return new Date().getFullYear(); }
 
-function somarDias(dataISO, n){
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dataISO || ''));
-  const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + n) : new Date();
+function formatarISO(d){
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' +
     String(d.getDate()).padStart(2, '0');
+}
+
+function somarDias(dataISO, n){
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dataISO || ''));
+  // Data ilegível (backup editado à mão): ancorar em hoje, mas nunca perder
+  // o deslocamento — senão uma revisão a +14 dias nascia vencida.
+  const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date();
+  d.setDate(d.getDate() + n);
+  return formatarISO(d);
 }
 
 function novoId(){
@@ -577,8 +584,7 @@ function novoId(){
 }
 
 function hoje(){
-  const d = new Date();
-  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+  return formatarISO(new Date());
 }
 
 function dadosIniciais(){
@@ -766,6 +772,15 @@ function toast(msg){
   toastTimer = setTimeout(() => t.classList.remove('visivel'), 2200);
 }
 
+/* O botão de retomar segue o estado do rascunho, não a navegação — senão
+   ficava visível depois de uma importação apagar o rascunho. */
+function renderRascunho(){
+  const btn = document.getElementById('btn-rascunho');
+  btn.hidden = !editor;
+  if (editor) btn.textContent = 'Retomar rascunho por guardar' +
+    (editor.titulo.trim() ? ': «' + editor.titulo.trim() + '»' : '');
+}
+
 function mostrarEcra(nome){
   // Sair do editor por qualquer via (nav, ⚙) preserva o rascunho — fica
   // retomável no separador Objetivos; só Cancelar/Guardar o descartam.
@@ -784,10 +799,7 @@ function mostrarEcra(nome){
     if (ativo) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   document.body.classList.toggle('com-barra', nome === 'editor');
-  const btnRascunho = document.getElementById('btn-rascunho');
-  btnRascunho.hidden = !editor;
-  if (editor) btnRascunho.textContent = 'Retomar rascunho por guardar' +
-    (editor.titulo.trim() ? ': «' + editor.titulo.trim() + '»' : '');
+  renderRascunho();
   window.scrollTo(0, 0);
 }
 
@@ -845,14 +857,44 @@ function extrairDuracao(texto){
 
 let revisoesAdiadas = false; // «hoje não» — só nesta sessão
 
-/* Ao concluir um objetivo, agenda recuperação de memória a +14 e +42 dias
-   a partir de HOJE (efeito de teste contra a curva do esquecimento). Só
-   bloqueia se ainda houver revisões pendentes dentro do prazo — desfazer e
-   refazer não duplica, mas reconcluir um objetivo antigo volta a treinar. */
+/* Prazo de validade de uma revisão: passado este tempo sem resposta, expira
+   em silêncio. Um só sítio — a fila, a nota «rever a» e o agendamento têm de
+   concordar sempre. */
+const DIAS_VALIDADE_REVISAO = 28;
+function limiteRevisoes(){ return somarDias(hoje(), -DIAS_VALIDADE_REVISAO); }
+function revisaoViva(r){ return !!(r && !r.feita && r.em && r.em >= limiteRevisoes()); }
+
+/* Um objetivo está concluído quando tem passos e todos estão feitos. */
+function objetivoCompleto(o){
+  return !!(o && o.passos.length && o.passos.every(p => p.feito));
+}
+
+/* Marcar e desmarcar um passo tem um dono só: os quatro caminhos que o fazem
+   (Painel, lista, desfazer, editor) chamam esta função, senão cada um inventa
+   a sua regra para a data original — e um toque em falso apagava-a. */
+function marcarPasso(p, feito){
+  if (feito){
+    // A data original só volta se a desmarcação foi hoje — isso é corrigir um
+    // toque em falso. Semanas depois, concluir é concluir hoje: dar a data
+    // antiga seria dizer que fizemos em julho o que fizemos agora.
+    const correcaoDoDia = p.desmarcadoEm === hoje() && p.feitoEmAnterior;
+    p.feito = true;
+    p.feitoEm = correcaoDoDia ? p.feitoEmAnterior : (p.feitoEm || hoje());
+    delete p.feitoEmAnterior;
+    delete p.desmarcadoEm;
+  } else {
+    if (p.feitoEm){ p.feitoEmAnterior = p.feitoEm; p.desmarcadoEm = hoje(); }
+    p.feito = false;
+    p.feitoEm = null;
+  }
+}
+
+/* Agenda recuperação de memória a +14 e +42 dias a partir de HOJE (efeito de
+   teste contra a curva do esquecimento). Quem chama já verificou que houve
+   transição para concluído; aqui só se evita duplicar um ciclo ainda vivo. */
 function agendarRevisoesSeCompleto(o){
-  if (!o || !o.passos.length || o.passos.some(p => !p.feito)) return false;
-  const limite = somarDias(hoje(), -28);
-  if ((o.revisoes || []).some(r => !r.feita && r.em && r.em >= limite)) return false;
+  if (!objetivoCompleto(o)) return false;
+  if ((o.revisoes || []).some(revisaoViva)) return false;
   o.revisoes = (o.revisoes || []).concat([
     { id: novoId(), em: somarDias(hoje(), 14), feita: false, feitaEm: null, resultado: null },
     { id: novoId(), em: somarDias(hoje(), 42), feita: false, feitaEm: null, resultado: null }
@@ -864,12 +906,11 @@ function agendarRevisoesSeCompleto(o){
    acumula culpa. Só objetivos atualmente completos entram. */
 function revisoesDevidas(){
   const h = hoje();
-  const limite = somarDias(h, -28);
   const lista = [];
   dados.objectives.forEach(o => {
-    if (!o.passos.length || o.passos.some(p => !p.feito)) return;
+    if (!objetivoCompleto(o)) return;
     (o.revisoes || []).forEach(r => {
-      if (!r.feita && r.em && r.em <= h && r.em >= limite) lista.push({ o: o, r: r });
+      if (revisaoViva(r) && r.em <= h) lista.push({ o: o, r: r });
     });
   });
   lista.sort((a, b) => a.r.em.localeCompare(b.r.em));
@@ -923,6 +964,7 @@ function renderPasso(){
   if (!o){
     corpo.hidden = true;
     vazio.hidden = false;
+    document.getElementById('passo-progresso').textContent = ''; // não deixar contador de um passo que já não existe
     // O vazio não informa só: leva ao passo seguinte, num toque.
     vazio.innerHTML = dados.objectives.length
       ? '<div class="vazio">Tudo feito por agora — sem passos pendentes.</div>' +
@@ -1004,12 +1046,10 @@ function renderTudo(){
     ? dados.objectives.map(o => {
         const feitos = o.passos.filter(p => p.feito).length;
         const pct = o.passos.length ? (feitos / o.passos.length) * 100 : 0;
-        const completo = o.passos.length && feitos === o.passos.length;
+        const completo = objetivoCompleto(o);
         const dataFim = completo ? o.passos.map(p => p.feitoEm || '').sort().pop() : null;
         const proxRev = completo
-          ? (o.revisoes || [])
-              .filter(r => !r.feita && r.em && r.em >= somarDias(hoje(), -28))
-              .map(r => r.em).sort()[0]
+          ? (o.revisoes || []).filter(revisaoViva).map(r => r.em).sort()[0]
           : null;
         return '<div class="item"><div class="obj-cab"><b>' + esc(o.titulo) + '</b>' +
           '<button class="mini" type="button" data-editar="' + esc(o.id) + '">Editar</button></div>' +
@@ -1107,6 +1147,7 @@ function renderTudo(){
 
   renderPasso();
   renderTriagem();
+  renderRascunho();
 }
 
 /* ---------- triagem de dúvidas ---------- */
@@ -1316,6 +1357,11 @@ document.getElementById('btn-meta-mais').addEventListener('click', () => ajustar
 /* ---------- exportar / importar ---------- */
 
 function exportarJSON(){
+  // Reler e carimbar ANTES de serializar: a cópia tem de ser o que está
+  // gravado (não um retrato antigo desta aba) e tem de conter a sua própria
+  // data de exportação.
+  relerDados();
+  dados.flags.ultimaExportacao = hoje();
   const blob = new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -1324,11 +1370,9 @@ function exportarJSON(){
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  relerDados(); // a flag não pode gravar por cima de outra aba
-  dados.flags.ultimaExportacao = hoje();
-  const ok = guardar();
+  guardar(); // se falhar, o aviso de armazenamento aparece — a cópia já saiu
   renderTudo();
-  if (ok) toast('Cópia exportada.');
+  toast('Cópia exportada.');
 }
 
 async function copiarJSON(){
@@ -1359,6 +1403,7 @@ function importarJSON(ficheiro){
     const resumo = novo.objectives.length + ' objetivos, ' + novo.activities.length +
       ' atividades, ' + novo.reflections.length + ' reflexões, ' + novo.inbox.length + ' dúvidas';
     if (!confirm('Importar esta cópia (' + resumo + ')?\nOs dados atuais serão substituídos — fica guardada uma cópia prévia automática.')) return;
+    relerDados(); // a cópia prévia tem de guardar o que está gravado agora
     let copiaPrevia = true;
     try {
       localStorage.setItem(CHAVE + '-pre-importacao-' + Date.now(), JSON.stringify(dados));
@@ -1371,8 +1416,12 @@ function importarJSON(ficheiro){
       chaves.sort().slice(0, -3).forEach(k => localStorage.removeItem(k));
     } catch (e) { copiaPrevia = false; }
     dados = novo;
-    ultimoFeito = null; // os desfazer referiam dados que já não existem
+    // Tudo o que apontava para os dados antigos deixa de fazer sentido.
+    ultimoFeito = null;
     ultimaDescartada = null;
+    editor = null;
+    revisoesAdiadas = false;
+    triIndex = 0;
     const ok = guardar();
     renderTudo();
     if (ok) toast(copiaPrevia ? 'Importado: ' + resumo + '.'
@@ -1403,18 +1452,20 @@ document.getElementById('btn-passo-feito').addEventListener('click', () => {
   const o = passoAtual();
   if (!o) return;
   const p = passoEmExibicao(o);
-  p.feito = true;
-  p.feitoEm = hoje();
+  const estavaCompleto = objetivoCompleto(o);
+  marcarPasso(p, true);
   ultimoFeito = { objetivoId: o.id, passoId: p.id };
   const feitos = o.passos.filter(x => x.feito).length;
-  const concluiu = agendarRevisoesSeCompleto(o);
+  const concluiu = !estavaCompleto && objetivoCompleto(o);
+  const agendou = concluiu && agendarRevisoesSeCompleto(o);
   const seguinte = seguinteComPendentes(o.id); // intercalar: avançar de objetivo
   dados.flags.rrAtual = seguinte ? seguinte.id : null;
   dados.flags.rrPassoId = null;
   const ok = guardar();
   renderTudo();
   if (ok) toast(concluiu
-    ? 'Objetivo concluído — revisão de memória marcada para +2 e +6 semanas.'
+    ? (agendou ? 'Objetivo concluído — revisão de memória marcada para +2 e +6 semanas.'
+               : 'Objetivo concluído — a revisão já marcada mantém-se.')
     : 'Passo feito — ' + feitos + ' de ' + o.passos.length + ' em «' + o.titulo + '».');
 });
 
@@ -1452,8 +1503,7 @@ document.getElementById('btn-passo-desfazer').addEventListener('click', () => {
   const p = o && o.passos.find(x => x.id === ultimoFeito.passoId);
   ultimoFeito = null;
   if (!p){ renderTudo(); return; }
-  p.feito = false;
-  p.feitoEm = null;
+  marcarPasso(p, false);
   dados.flags.rrAtual = o.id;
   dados.flags.rrPassoId = p.id;
   const ok = guardar();
@@ -1517,7 +1567,9 @@ document.getElementById('lista-objetivos').addEventListener('click', e => {
     const o = dados.objectives.find(x => x.id === b.dataset.editar);
     if (!o) return;
     abrirEditor({ id: o.id, titulo: o.titulo,
-      passos: o.passos.map(p => ({ id: p.id, texto: p.texto, feito: p.feito, feitoEm: p.feitoEm })) });
+      passos: o.passos.map(p => ({ id: p.id, texto: p.texto, feito: p.feito,
+        feitoEm: p.feitoEm, feitoEmAnterior: p.feitoEmAnterior,
+        desmarcadoEm: p.desmarcadoEm })) });
     return;
   }
   const bt = e.target.closest('button[data-passo]');
@@ -1525,21 +1577,16 @@ document.getElementById('lista-objetivos').addEventListener('click', e => {
   const o = dados.objectives.find(x => x.id === bt.dataset.obj);
   const p = o && o.passos.find(x => x.id === bt.dataset.passo);
   if (!p) return;
-  if (p.feito){
-    p.feito = false;
-    p.feitoEmAnterior = p.feitoEm; // um toque em falso não destrói a data original
-    p.feitoEm = null;
-  } else {
-    p.feito = true;
-    p.feitoEm = p.feitoEmAnterior || hoje();
-    delete p.feitoEmAnterior;
-  }
-  const concluiu = p.feito ? agendarRevisoesSeCompleto(o) : false;
+  const estavaCompleto = objetivoCompleto(o);
+  marcarPasso(p, !p.feito);
+  const concluiu = !estavaCompleto && objetivoCompleto(o);
+  const agendou = concluiu && agendarRevisoesSeCompleto(o);
   const ok = guardar();
   renderTudo();
   if (ok){
     if (concluiu){
-      toast('Objetivo concluído — revisão de memória marcada para +2 e +6 semanas.');
+      toast(agendou ? 'Objetivo concluído — revisão de memória marcada para +2 e +6 semanas.'
+                    : 'Objetivo concluído — a revisão já marcada mantém-se.');
     } else if (p.feito){
       const feitos = o.passos.filter(x => x.feito).length;
       toast('Passo feito — ' + feitos + ' de ' + o.passos.length + ' em «' + o.titulo + '».');
@@ -1578,23 +1625,30 @@ document.getElementById('btn-ed-guardar').addEventListener('click', () => {
     return;
   }
   const passos = editor.passos
-    .map(p => ({ id: p.id || novoId(), texto: p.texto.trim(), feito: p.feito, feitoEm: p.feitoEm }))
+    .map(p => ({ id: p.id || novoId(), texto: p.texto.trim(), feito: p.feito,
+      feitoEm: p.feitoEm, feitoEmAnterior: p.feitoEmAnterior }))
     .filter(p => p.texto);
   if (!passos.length){ toast('Acrescenta pelo menos um passo pequeno.'); return; }
   const existente = editor.id && dados.objectives.find(x => x.id === editor.id);
   let aviso = 'Objetivo guardado.';
   if (existente){
-    // Não reverter conclusões feitas fora do editor com o rascunho aberto
-    // (Painel desta aba ou outra aba via evento storage).
+    const estavaCompleto = objetivoCompleto(existente);
+    // O editor só edita texto: o estado de conclusão vem sempre do que está
+    // gravado, nunca do rascunho — senão um rascunho parado desfazia o que
+    // foi marcado (ou desmarcado) entretanto na lista ou noutra aba.
     const atualPorId = new Map(existente.passos.map(p => [p.id, p]));
     passos.forEach(p => {
       const atual = atualPorId.get(p.id);
-      if (atual && atual.feito && !p.feito){ p.feito = true; p.feitoEm = atual.feitoEm; }
+      if (!atual) return;
+      p.feito = atual.feito;
+      p.feitoEm = atual.feitoEm;
+      p.feitoEmAnterior = atual.feitoEmAnterior;
+      p.desmarcadoEm = atual.desmarcadoEm;
     });
     existente.titulo = titulo;
     existente.passos = passos;
     // apagar o último passo pendente no editor também conclui o objetivo
-    if (agendarRevisoesSeCompleto(existente)){
+    if (!estavaCompleto && agendarRevisoesSeCompleto(existente)){
       aviso = 'Objetivo concluído — revisão de memória marcada para +2 e +6 semanas.';
     }
   } else {
