@@ -200,6 +200,7 @@
   }
   label.campo textarea{ line-height:1.4; resize:vertical; }
   .chips{ display:flex; flex-wrap:wrap; gap:6px; }
+  #tri-converter .rot, #passo-planear .rot{ display:block; margin-bottom:6px; }
   .chips button{
     background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:999px;
     padding:9px 13px; min-height:44px; font-size:.82rem; font-family:inherit; cursor:pointer;
@@ -316,6 +317,10 @@
         <div class="passo-texto" id="passo-texto"></div>
         <div id="passo-etiq"></div>
         <div id="passo-segs"></div>
+        <div id="passo-planear" hidden>
+          <span class="rot">Planear como</span>
+          <div class="chips" id="passo-tipos" role="group" aria-label="Tipo de plano"></div>
+        </div>
         <div class="linha">
           <button class="acao" id="btn-passo-feito" type="button">✓ Feito</button>
           <button class="acao sec" id="btn-passo-outro" type="button">Outro</button>
@@ -353,7 +358,7 @@
         <span class="mono nota" id="cred-ano"></span>
       </div>
       <div class="cred"><b id="cred-num">0</b><span id="cred-txt"></span></div>
-      <div class="bar"><i id="bar-creditos" style="width:0%"></i></div>
+      <div class="bar" id="bar-creditos-caixa"><i id="bar-creditos" style="width:0%"></i></div>
       <div class="grid">
         <div class="stat"><b id="st-objetivos">0</b><span>objetivos</span></div>
         <div class="stat"><b id="st-passos">0</b><span>passos</span></div>
@@ -468,9 +473,10 @@
         <span class="rot">Meta anual de créditos DPC</span>
         <div class="passo-num">
           <button type="button" id="btn-meta-menos" aria-label="Menos 5 créditos">−</button>
-          <input type="number" id="inp-meta" min="1" step="1" inputmode="numeric" aria-label="Meta anual">
+          <input type="number" id="inp-meta" min="0" step="1" inputmode="numeric" aria-label="Meta anual (0 = sem meta)">
           <button type="button" id="btn-meta-mais" aria-label="Mais 5 créditos">＋</button>
         </div>
+        <p class="nota" style="margin:6px 0 0">0 = sem meta: o registo fica a contar horas, sem alvo nem barra.</p>
       </div>
     </div>
     <div class="card">
@@ -511,7 +517,10 @@
     <div class="card" id="triagem-vazio" hidden></div>
     <div class="cresce"></div>
     <div id="triagem-acoes">
-      <button class="acao" id="btn-tri-converter" type="button" style="min-height:54px;font-size:1rem">Converter em objetivo</button>
+      <div id="tri-converter">
+        <span class="rot">Converter em objetivo</span>
+        <div class="chips" id="tri-tipos" role="group" aria-label="Tipo de plano"></div>
+      </div>
       <div class="linha">
         <button class="acao sec" id="btn-tri-descartar" type="button">Descartar</button>
         <button class="acao sec" id="btn-tri-saltar" type="button">Saltar →</button>
@@ -598,13 +607,26 @@ function dadosIniciais(){
   };
 }
 
+/* Meta 0 = sem meta. Um alvo anual só faz sentido havendo a quem prestar
+   contas; sem isso, uma barra parada é uma reprovação silenciosa. */
 function normalizarMeta(valor, porOmissao){
   if (valor === '' || valor === null || valor === undefined) return porOmissao;
   const n = Number(valor);
-  return Number.isFinite(n) ? Math.max(1, n) : porOmissao;
+  return Number.isFinite(n) ? Math.max(0, n) : porOmissao;
 }
 
 /* Aceita vírgula decimal («0,5»); negativos e lixo viram 0. */
+/* Migração pontual (2026-08-19): o hospital do utilizador tem título de
+   hospital-escola mas não tem internos, pelo que o passo de ensino semeado era
+   impossível de cumprir. Só troca o texto exato que a app semeou, e só
+   enquanto estiver por fazer — nunca toca em texto escrito pelo utilizador. */
+const PASSO_ENSINO_ANTIGO = 'Ensinar o método a um interno (15 min)';
+const PASSO_ENSINO_NOVO = 'Explicar o método a um colega — ou escrever o cartão que o ensinaria (15 min)';
+function textoDoPasso(p){
+  if (!p.feito && p.texto === PASSO_ENSINO_ANTIGO) return PASSO_ENSINO_NOVO;
+  return String(p.texto || '(sem texto)');
+}
+
 function normalizarHoras(v){
   const n = Number(typeof v === 'string' ? v.trim().replace(',', '.') : v);
   return Number.isFinite(n) && n > 0 ? n : 0;
@@ -637,7 +659,7 @@ function migrar(bruto){
     titulo: String(o.titulo || '(sem título)'),
     passos: (Array.isArray(o.passos) ? o.passos.filter(p => typeof p === 'object' && p !== null) : []).map(p => Object.assign({}, p, {
       id: idUnico(p.id),
-      texto: String(p.texto || '(sem texto)'),
+      texto: textoDoPasso(p),
       feito: !!p.feito,
       feitoEm: p.feitoEm || null
     })),
@@ -677,7 +699,7 @@ const EXEMPLO_TITULO = 'Exemplo — Fluência na escala NIHSS';
 const EXEMPLO_PASSOS = [
   'Fazer o meu cartão de bolso da NIHSS — de memória primeiro, conferir depois (25 min)',
   'Aplicar a NIHSS a 1 doente real e comparar com a neurologia (±2 pontos)',
-  'Ensinar o método a um interno (15 min)'
+  'Explicar o método a um colega — ou escrever o cartão que o ensinaria (15 min)'
 ];
 
 function semear(d){
@@ -864,6 +886,71 @@ const DIAS_VALIDADE_REVISAO = 28;
 function limiteRevisoes(){ return somarDias(hoje(), -DIAS_VALIDADE_REVISAO); }
 function revisaoViva(r){ return !!(r && !r.feita && r.em && r.em >= limiteRevisoes()); }
 
+/* Passo criado pela conversão de uma dúvida: o objetivo existe mas ainda não
+   tem plano. Enquanto o texto for este, o objetivo está «por planear»; assim
+   que for editado, passa a ser um passo a sério. */
+const PASSO_POR_PLANEAR = 'Partir esta dúvida em 3 passos pequenos (10 min)';
+
+/* Converter uma dúvida entrega um PLANO, não um trabalho de casa. A
+   especificação previa um único passo «partir em 3 passos pequenos», mas duas
+   semanas de uso mostraram que um passo que manda planear é uma página em
+   branco — e as regras 1 (fricção) e 3 (sem página em branco) mandam mais.
+
+   Nem toda a dúvida é uma lacuna de conhecimento: umas resolvem-se numa fonte,
+   outras são processos do serviço que não funcionam. A app não classifica —
+   seria adivinhação opaca; quem classifica é quem triou, num toque, no momento
+   em que já sabe a resposta. */
+const PLANOS = {
+  clinica: {
+    rotulo: 'Clínica',
+    passos: [
+      'Procurar a resposta numa fonte fiável (20 min)',
+      'Escrever a minha regra prática num cartão de bolso (10 min)',
+      'Confirmar na próxima ocasião real'
+    ]
+  },
+  processo: {
+    rotulo: 'Processo',
+    passos: [
+      'Escrever em 1 frase o que devia acontecer e não acontece (5 min)',
+      'Descobrir quem decide isto e o que já existe (15 min)',
+      'Propor a mudança a quem decide — email, conversa ou rascunho (20 min)',
+      'Confirmar daqui a umas semanas se mudou'
+    ]
+  },
+  leitura: {
+    rotulo: 'Leitura',
+    passos: [
+      'Escrever a pergunta a que quero que este texto responda (5 min)',
+      'Ler com essa pergunta à frente (30 min)',
+      'Escrever de memória as 3 frases que quero reter (10 min)'
+    ]
+  },
+  tecnica: {
+    rotulo: 'Técnica',
+    passos: [
+      'Fazer o meu cartão de bolso de memória; só depois conferir com a referência (25 min)',
+      'Treinar com casos-fronteira baralhados, cronometrado (20 min)',
+      'Aplicar a 1 doente real e comparar com o padrão-ouro (ex.: ±2 pontos vs especialista)',
+      'Explicar o método a um colega — ou escrever o cartão que o ensinaria (15 min)'
+    ]
+  }
+};
+const ORDEM_PLANOS = ['clinica', 'processo', 'leitura', 'tecnica'];
+
+function renderChipsPlano(el){
+  el.innerHTML = ORDEM_PLANOS.map(k =>
+    '<button type="button" data-plano="' + k + '">' + esc(PLANOS[k].rotulo) + '</button>').join('');
+}
+function passosDoPlano(chave){
+  return (PLANOS[chave] || PLANOS.clinica).passos
+    .map(t => ({ id: novoId(), texto: t, feito: false, feitoEm: null }));
+}
+function ehPorPlanear(o){
+  return !!(o && o.passos.length === 1 && !o.passos[0].feito &&
+    o.passos[0].texto === PASSO_POR_PLANEAR);
+}
+
 /* Um objetivo está concluído quando tem passos e todos estão feitos. */
 function objetivoCompleto(o){
   return !!(o && o.passos.length && o.passos.every(p => p.feito));
@@ -978,14 +1065,25 @@ function renderPasso(){
   vazio.hidden = true;
   const passo = passoEmExibicao(o);
   const feitos = o.passos.filter(p => p.feito).length;
-  const part = extrairDuracao(passo.texto);
-  document.getElementById('passo-obj').textContent = o.titulo;
+  const porPlanear = ehPorPlanear(o);
+  // Numa dúvida ainda por planear, o que distingue é a dúvida — não a
+  // instrução, que é igual em todas. Por isso troca-se a hierarquia.
+  const part = extrairDuracao(porPlanear ? o.titulo : passo.texto);
+  document.getElementById('passo-obj').textContent = porPlanear
+    ? 'Dúvida convertida — falta partir em passos pequenos'
+    : o.titulo;
   document.getElementById('passo-texto').textContent = part.texto;
-  document.getElementById('passo-etiq').innerHTML =
-    part.etiq ? '<span class="etiq">' + esc(part.etiq) + '</span>' : '';
-  document.getElementById('passo-progresso').textContent = feitos + ' / ' + o.passos.length;
+  // Por planear, quem explica a ação são os tipos de plano logo abaixo.
+  document.getElementById('passo-etiq').innerHTML = porPlanear ? ''
+    : (part.etiq ? '<span class="etiq">' + esc(part.etiq) + '</span>' : '');
+  document.getElementById('btn-passo-feito').hidden = porPlanear;
+  document.getElementById('passo-planear').hidden = !porPlanear;
+  rotulo.textContent = porPlanear ? 'Por planear' : 'Próximo passo pequeno';
+  rotulo.classList.toggle('rever', porPlanear);
+  document.getElementById('passo-progresso').textContent =
+    porPlanear ? '' : feitos + ' / ' + o.passos.length;
   document.getElementById('passo-segs').innerHTML =
-    '<div class="segs">' + segmentos(feitos, o.passos.length) + '</div>';
+    porPlanear ? '' : '<div class="segs">' + segmentos(feitos, o.passos.length) + '</div>';
 }
 
 /* ---------- render ---------- */
@@ -1028,8 +1126,11 @@ function renderTudo(){
   const meta = dados.settings.metaAnual;
   document.getElementById('cred-ano').textContent = anoAtual();
   document.getElementById('cred-num').textContent = fmtNum(cred);
-  document.getElementById('cred-txt').textContent =
-    'de ' + fmtNum(meta) + ' créditos DPC · 1 h = 1 crédito';
+  // Sem meta, o cartão informa em vez de cobrar: nem barra, nem alvo.
+  document.getElementById('cred-txt').textContent = meta
+    ? 'de ' + fmtNum(meta) + ' créditos DPC · 1 h = 1 crédito'
+    : (cred === 1 ? 'hora registada este ano' : 'horas registadas este ano');
+  document.getElementById('bar-creditos-caixa').hidden = !meta;
   document.getElementById('bar-creditos').style.width =
     Math.min(100, Math.max(0, meta ? (cred / meta) * 100 : 0)) + '%';
 
@@ -1167,7 +1268,7 @@ function renderTriagem(){
   document.getElementById('btn-tri-desfazer').hidden = !ultimaDescartada;
   const d = duvidaAtual();
   const acoes = document.getElementById('triagem-acoes');
-  document.getElementById('btn-tri-converter').hidden = !d;
+  document.getElementById('tri-converter').hidden = !d;
   acoes.querySelector('.linha').hidden = !d;
   if (!d){
     corpo.hidden = true;
@@ -1194,12 +1295,7 @@ const MODELOS = [
     descricao: 'Ex.: NIHSS, gasimetria, POCUS — do cartão de bolso ao doente real.',
     verbos: 'cartão · treinar · aplicar · ensinar',
     titulo: 'Fluência: [escala ou técnica]',
-    passos: [
-      'Fazer o meu cartão de bolso de memória; só depois conferir com a referência (25 min)',
-      'Treinar com casos-fronteira baralhados, cronometrado (20 min)',
-      'Aplicar a 1 doente real e comparar com o padrão-ouro (ex.: ±2 pontos vs especialista)',
-      'Ensinar o método a um interno (15 min)'
-    ]
+    passos: PLANOS.tecnica.passos
   },
   {
     nome: 'Dominar um tema clínico',
@@ -1211,7 +1307,7 @@ const MODELOS = [
       'Ler [fonte] com as perguntas falhadas à frente (30 min)',
       'Fazer o meu resumo ou fluxograma de uma página, de memória (20 min)',
       'Aplicar num doente real ou caso do serviço e registar a diferença (15 min)',
-      'Explicar o essencial a um interno ou colega (10 min)'
+      'Explicar o essencial a um colega ou à enfermagem — ou por escrito (10 min)'
     ]
   },
   {
@@ -1235,7 +1331,7 @@ const MODELOS = [
     passos: [
       'Primeiro passo pequeno (15–45 min, com verbo e contexto)',
       'Passo em doente real, com padrão-ouro de comparação',
-      'Ensinar o essencial a alguém (15 min)'
+      'Ensinar o essencial a alguém — colega, enfermagem, ou por escrito (15 min)'
     ]
   }
 ];
@@ -1348,7 +1444,7 @@ document.getElementById('btn-atv-notas').addEventListener('click', () => {
 
 function ajustarMeta(delta){
   const campo = document.getElementById('inp-meta');
-  campo.value = Math.max(1, normalizarMeta(campo.value, 50) + delta);
+  campo.value = Math.max(0, normalizarMeta(campo.value, 50) + delta);
   campo.dispatchEvent(new Event('change'));
 }
 document.getElementById('btn-meta-menos').addEventListener('click', () => ajustarMeta(-5));
@@ -1467,6 +1563,20 @@ document.getElementById('btn-passo-feito').addEventListener('click', () => {
     ? (agendou ? 'Objetivo concluído — revisão de memória marcada para +2 e +6 semanas.'
                : 'Objetivo concluído — a revisão já marcada mantém-se.')
     : 'Passo feito — ' + feitos + ' de ' + o.passos.length + ' em «' + o.titulo + '».');
+});
+
+/* Planear é o trabalho deste cartão: escolhido o tipo, o editor abre já com o
+   plano escrito — planear passa a ser rever frases, não inventar de pé. */
+document.getElementById('passo-tipos').addEventListener('click', e => {
+  const b = e.target.closest('button[data-plano]');
+  if (!b) return;
+  const o = passoAtual();
+  if (!o) return;
+  if (editor && editor.id !== o.id &&
+      !confirm('Tens um rascunho por guardar. Descartá-lo?')) return;
+  abrirEditor({ id: o.id, titulo: o.titulo,
+    passos: PLANOS[b.dataset.plano].passos.map(t =>
+      ({ id: null, texto: t, feito: false, feitoEm: null })) });
 });
 
 document.getElementById('btn-passo-outro').addEventListener('click', () => {
@@ -1707,8 +1817,8 @@ document.getElementById('btn-registar').addEventListener('click', () => {
   document.getElementById('atv-horas').value = 1;
   atualizarBotaoRegistar();
   reporDataAuto('atv-data');
-  if (ok) toast('Registado. Créditos ' + anoAtual() + ': ' + fmtNum(creditosDoAno()) +
-    ' de ' + fmtNum(dados.settings.metaAnual) + '.');
+  if (ok) toast('Registado. ' + anoAtual() + ': ' + fmtNum(creditosDoAno()) +
+    (dados.settings.metaAnual ? ' de ' + fmtNum(dados.settings.metaAnual) + '.' : ' h.'));
 });
 
 document.getElementById('lista-atividades').addEventListener('click', e => {
@@ -1753,7 +1863,9 @@ document.getElementById('btn-triar').addEventListener('click', () => mostrarEcra
 document.getElementById('btn-tri-voltar').addEventListener('click', () => mostrarEcra('painel'));
 
 /* dúvidas — triar em ecrã próprio, uma de cada vez */
-document.getElementById('btn-tri-converter').addEventListener('click', () => {
+document.getElementById('tri-tipos').addEventListener('click', e => {
+  const b = e.target.closest('button[data-plano]');
+  if (!b) return;
   const d = duvidaAtual();
   if (!d) return;
   relerDados();
@@ -1761,15 +1873,12 @@ document.getElementById('btn-tri-converter').addEventListener('click', () => {
   if (idx < 0){ renderTudo(); return; }
   dados.inbox.splice(idx, 1);
   const idNovo = novoId();
-  dados.objectives.push({
-    id: idNovo,
-    titulo: d.texto,
-    passos: [{ id: novoId(), texto: 'Partir esta dúvida em 3 passos pequenos (10 min)', feito: false, feitoEm: null }]
-  });
+  dados.objectives.push({ id: idNovo, titulo: d.texto, passos: passosDoPlano(b.dataset.plano) });
   removerExemploIntacto(idNovo);
   const ok = guardar();
   renderTudo();
-  if (ok) toast('Convertida em objetivo — afina os passos quando quiseres.');
+  if (ok) toast('Convertida com plano de ' + PLANOS[b.dataset.plano].rotulo.toLowerCase() +
+    ' — afina os passos quando quiseres.');
 });
 
 document.getElementById('btn-tri-descartar').addEventListener('click', () => {
@@ -1890,6 +1999,9 @@ window.addEventListener('focus', refrescarDataPorOmissao);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) refrescarDataPorOmissao();
 });
+
+renderChipsPlano(document.getElementById('tri-tipos'));
+renderChipsPlano(document.getElementById('passo-tipos'));
 
 renderTudo();
 
