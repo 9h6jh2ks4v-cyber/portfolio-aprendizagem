@@ -490,7 +490,7 @@
       <input type="file" id="inp-ficheiro" accept=".json,application/json" hidden>
       <p class="bloco-mono" id="info-dados"></p>
     </div>
-    <p class="nota-mono" style="text-align:center">v2 · revisões espaçadas ativas · a seguir: verificação de mudança a 4 semanas</p>
+    <p class="nota-mono" id="versao" style="text-align:center"></p>
     <button class="acao sec" id="btn-voltar" type="button">← Voltar ao Painel</button>
   </section>
 
@@ -567,6 +567,13 @@
 'use strict';
 
 /* ---------- modelo de dados e persistência ---------- */
+
+/* VERSÃO PUBLICADA — subir SEMPRE que se publica no GitHub.
+   É assim que se confirma no telemóvel (Definições, ao fundo) que a app já é
+   a nova, e fica carimbada em flags.versao de cada cópia exportada, para se
+   saber que versão gravou aqueles dados. */
+const VERSAO = 'v3 · 19/08/2026';
+const NOVIDADE = 'conversão com planos por tipo · meta anual opcional';
 
 const CHAVE = 'portfolio-aprendizagem-v1';
 let storageOk = true;
@@ -761,6 +768,7 @@ function relerDados(){
 
 function guardar(){
   try {
+    dados.flags.versao = VERSAO; // um export diz sempre que versão o gravou
     localStorage.setItem(CHAVE, JSON.stringify(dados));
     return true;
   } catch (e) {
@@ -1245,6 +1253,8 @@ function renderTudo(){
     'última exportação: ' + esc(dados.flags.ultimaExportacao || '—');
   renderChipsTipo();
   atualizarBotaoRegistar();
+
+  document.getElementById('versao').textContent = VERSAO + ' · ' + NOVIDADE;
 
   renderPasso();
   renderTriagem();
