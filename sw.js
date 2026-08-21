@@ -5,7 +5,7 @@
 
 'use strict';
 
-const CACHE = 'portfolio-aprendizagem-v3';
+const CACHE = 'portfolio-aprendizagem-v4';
 const PRECACHE = ['./', './index.html'];
 
 /* Chave canónica: sem query string. A leitura e a escrita têm de usar a mesma
