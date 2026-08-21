@@ -92,8 +92,8 @@
   #cartao-1.m-rever .etiq{ background:var(--card); border:1px solid var(--line); }
   #cartao-1.m-rever button.acao:not(.sec){ background:var(--accent2); }
   #cartao-1.m-planear{ background:none; border-style:dashed; }
-  #cartao-evento{ border-color:var(--accent); }
-  #cartao-evento .evento-texto{ font-size:1.05rem; font-weight:500; line-height:1.35; text-wrap:pretty; }
+  #cartao-evento, #cartao-oferta{ border-color:var(--accent); }
+  #cartao-evento .evento-texto, #cartao-oferta .oferta-texto{ font-size:1.05rem; font-weight:500; line-height:1.35; text-wrap:pretty; }
   .passo-texto{ font-size:1.45rem; font-weight:600; line-height:1.28; letter-spacing:-.015em; margin:6px 0 10px; text-wrap:pretty; }
   .segs{ display:flex; gap:5px; margin:10px 0 2px; }
   .segs i{ flex:1; height:6px; border-radius:3px; background:var(--line); }
@@ -226,7 +226,8 @@
   }
   label.campo textarea{ line-height:1.4; resize:vertical; }
   .chips{ display:flex; flex-wrap:wrap; gap:6px; }
-  #tri-converter .rot, #passo-planear .rot{ display:block; margin-bottom:6px; }
+  #tri-converter .rot, #passo-planear .rot, #cartao-oferta .rot{ display:block; margin-bottom:6px; }
+  #cartao-oferta .rot{ margin-top:12px; }
   .chips button{
     background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:999px;
     padding:9px 13px; min-height:44px; font-size:.82rem; font-family:inherit; cursor:pointer;
@@ -374,6 +375,19 @@
         </div>
         <button class="link" id="btn-rev-adiar" type="button">Hoje não — mostrar o próximo passo</button>
       </div>
+      <!-- Verificação de mudança: a app cita de volta a frase que ele escreveu
+           e pergunta se já é prática. Mesma superfície das revisões (a fila é
+           uma só), corpo próprio porque as saídas são outras. -->
+      <div id="ver-corpo" hidden>
+        <div class="passo-obj" id="ver-obj"></div>
+        <div class="passo-texto" id="ver-texto"></div>
+        <div id="ver-etiq"></div>
+        <div class="linha">
+          <button class="acao" id="btn-ver-faco" type="button">✓ Já faço</button>
+          <button class="acao sec" id="btn-ver-ainda" type="button">Ainda não</button>
+        </div>
+        <button class="link" id="btn-ver-adiar" type="button">Hoje não — mostrar o próximo passo</button>
+      </div>
       <div id="passo-vazio" hidden></div>
       <button class="link" id="btn-passo-desfazer" type="button" hidden>Desfazer o último «feito»</button>
     </div>
@@ -388,6 +402,18 @@
         <button class="acao sec" type="button" data-evento="ir">Escrever 3 frases</button>
         <button class="acao sec" type="button" data-evento="nao">Agora não</button>
       </div>
+    </div>
+
+    <!-- «Ainda não» não é falha: é uma mudança que ainda não tem plano. A
+         oferta usa os mesmos quatro tipos da triagem — vocabulário nenhum de
+         novo — e dispensá-la não deixa dívida. De sessão, como o cartão de
+         acontecimento. -->
+    <div class="card" id="cartao-oferta" hidden>
+      <h2 class="dest">✎ Transformar em objetivo</h2>
+      <div class="oferta-texto"></div>
+      <span class="rot">Escolher a forma</span>
+      <div class="chips grelha" id="oferta-tipos" role="group" aria-label="Tipo de plano para esta mudança"></div>
+      <button class="link" id="btn-oferta-nao" type="button">Agora não</button>
     </div>
 
     <div class="card">
@@ -503,8 +529,16 @@
       <div class="ref-q">
         <span class="n" aria-hidden="true">3</span>
         <div class="corpo">
-          <label><span>O que mudo na prática?</span>
-            <textarea id="ref-mudo" rows="2" placeholder="Uma frase basta."></textarea>
+          <!-- Pedir «uma frase verificável» seria uma exigência abstrata e
+               produziria a mesma paralisia da página em branco. Em vez disso o
+               gatilho vem DENTRO da pergunta, emprestado da pergunta 1 — só
+               falta a ação. O campo fica mais fácil, não mais difícil, e a
+               frase sai com a forma que a verificação a 4 semanas precisa de
+               citar (intenções de implementação: a deixa é que faz o trabalho,
+               não a firmeza da intenção). O exemplo substitui a garantia
+               «uma frase basta» porque esta é a única das três que tem forma. -->
+          <label><span>Da próxima vez que isto acontecer, o que faço?</span>
+            <textarea id="ref-mudo" rows="2" placeholder="Ex.: confirmo a dose em mL com a enfermeira antes de assinar."></textarea>
           </label>
         </div>
       </div>
@@ -633,8 +667,8 @@
    É assim que se confirma no telemóvel (Definições, ao fundo) que a app já é
    a nova, e fica carimbada em flags.versao de cada cópia exportada, para se
    saber que versão gravou aqueles dados. */
-const VERSAO = 'v4 · 20/08/2026';
-const NOVIDADE = 'superfície por modo · plano em grelha · foco preservado · paleta de papel';
+const VERSAO = 'v5 · 21/08/2026';
+const NOVIDADE = 'verificação de mudança a 4 semanas · a pergunta 3 traz o gatilho · testes das funções puras';
 
 const CHAVE = 'portfolio-aprendizagem-v1';
 let storageOk = true;
@@ -700,6 +734,15 @@ function normalizarHoras(v){
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+/* Verificação de mudança. Vive aqui em cima, e não junto da fila, porque
+   migrar() chama-a — e migrar() corre no arranque, antes de o resto do
+   guião ter sido avaliado. A justificação do desenho está em filaDoDia(). */
+const DIAS_ATE_VERIFICAR = 28;
+function novaVerificacao(dataISO){
+  return { id: novoId(), em: somarDias(dataISO, DIAS_ATE_VERIFICAR),
+    feita: false, feitaEm: null, resultado: null };
+}
+
 /* Garante que qualquer objeto importado/guardado fica com o formato completo,
    campo a campo. Campos desconhecidos são preservados (flags serve para
    migrações futuras). */
@@ -747,13 +790,36 @@ function migrar(bruto){
     horas: normalizarHoras(a.horas),
     notas: String(a.notas || '')
   }));
-  d.reflections = d.reflections.map(r => Object.assign({}, r, {
-    id: idUnico(r.id),
-    data: String(r.data || ''),
-    situacao: String(r.situacao || ''),
-    aprendi: String(r.aprendi || ''),
-    mudo: String(r.mudo || '')
-  }));
+  d.reflections = d.reflections.map(r => {
+    const mudo = String(r.mudo || '');
+    const data = String(r.data || '');
+    // A verificação nasce uma vez só. Se o campo já existe — mesmo a null —
+    // respeita-se: null quer dizer «esta reflexão não gera verificação», e
+    // regenerá-la a cada arranque ressuscitaria o que já foi respondido ou
+    // expirou. Ausente + com «faço» escrito é o caso das reflexões antigas,
+    // que passam assim a ter verificação sem perderem a data original.
+    let v = null;
+    if (typeof r.verificacao === 'object' && r.verificacao !== null){
+      v = {
+        id: idUnico(r.verificacao.id),
+        em: String(r.verificacao.em || ''),
+        feita: !!r.verificacao.feita,
+        feitaEm: r.verificacao.feitaEm || null,
+        resultado: r.verificacao.resultado || null
+      };
+    } else if (!('verificacao' in r) && mudo){
+      v = novaVerificacao(data || hoje());
+      v.id = idUnico(v.id);
+    }
+    return Object.assign({}, r, {
+      id: idUnico(r.id),
+      data: data,
+      situacao: String(r.situacao || ''),
+      aprendi: String(r.aprendi || ''),
+      mudo: mudo,
+      verificacao: v
+    });
+  });
   d.inbox = d.inbox.map(x => Object.assign({}, x, {
     id: idUnico(x.id),
     texto: String(x.texto || '(sem texto)'),
@@ -946,6 +1012,15 @@ function renderEventoReflexao(){
   if (eventoReflexao) el.querySelector('.evento-texto').textContent = TEXTO_EVENTO[eventoReflexao];
 }
 
+/* Oferta de objetivo depois de um «ainda não». Também de sessão: fechar a app
+   dissolve-a, e dispensá-la não deixa dívida nenhuma. */
+let ofertaMudanca = null;
+function renderOferta(){
+  const el = document.getElementById('cartao-oferta');
+  el.hidden = !ofertaMudanca;
+  if (ofertaMudanca) el.querySelector('.oferta-texto').textContent = ofertaMudanca.texto;
+}
+
 function mostrarEcra(nome){
   // Sair do editor por qualquer via (nav, ⚙) preserva o rascunho — fica
   // retomável no separador Objetivos; só Cancelar/Guardar o descartam.
@@ -1019,14 +1094,14 @@ function extrairDuracao(texto){
 
 /* ---------- revisões espaçadas (+2 / +6 semanas) ---------- */
 
-let revisoesAdiadas = false; // «hoje não» — só nesta sessão
+let filaAdiada = false; // «hoje não» — só nesta sessão
 
 /* Prazo de validade de uma revisão: passado este tempo sem resposta, expira
    em silêncio. Um só sítio — a fila, a nota «rever a» e o agendamento têm de
    concordar sempre. */
-const DIAS_VALIDADE_REVISAO = 28;
-function limiteRevisoes(){ return somarDias(hoje(), -DIAS_VALIDADE_REVISAO); }
-function revisaoViva(r){ return !!(r && !r.feita && r.em && r.em >= limiteRevisoes()); }
+const DIAS_VALIDADE_FILA = 28;
+function limiteDaFila(){ return somarDias(hoje(), -DIAS_VALIDADE_FILA); }
+function itemVivo(r){ return !!(r && !r.feita && r.em && r.em >= limiteDaFila()); }
 
 /* Passo criado pela conversão de uma dúvida: o objetivo existe mas ainda não
    tem plano. Enquanto o texto for este, o objetivo está «por planear»; assim
@@ -1129,7 +1204,7 @@ function marcarPasso(p, feito){
    transição para concluído; aqui só se evita duplicar um ciclo ainda vivo. */
 function agendarRevisoesSeCompleto(o){
   if (!objetivoCompleto(o)) return false;
-  if ((o.revisoes || []).some(revisaoViva)) return false;
+  if ((o.revisoes || []).some(itemVivo)) return false;
   o.revisoes = (o.revisoes || []).concat([
     { id: novoId(), em: somarDias(hoje(), 14), feita: false, feitaEm: null, resultado: null },
     { id: novoId(), em: somarDias(hoje(), 42), feita: false, feitaEm: null, resultado: null }
@@ -1137,19 +1212,42 @@ function agendarRevisoesSeCompleto(o){
   return true;
 }
 
-/* Revisões vencidas há mais de 4 semanas expiram em silêncio — a fila não
-   acumula culpa. Só objetivos atualmente completos entram. */
-function revisoesDevidas(){
+/* A fila do cartão 1: revisões de memória e verificações de mudança, o mais
+   antigo primeiro. Uma fila só — quem abre a app às 7h tem UMA coisa para
+   fazer, não duas listas para arbitrar. Vencido há mais de 4 semanas expira
+   em silêncio. Só objetivos atualmente completos dão revisões.
+
+   Porque é que a verificação entra aqui e não nas Reflexões: recuperar um
+   facto de memória e ter mudado o que se faz são a mesma pergunta feita a
+   distâncias diferentes — «ficou?». O sítio onde essa pergunta se responde
+   já existe, e é este.
+
+   Uma reflexão tem no máximo UMA verificação, nunca uma série: se a mudança
+   importa, o «ainda não» transforma-a num objetivo, que tem passos e revisões
+   próprios; se não importa, voltar a perguntar de quatro em quatro semanas
+   era exatamente a culpa que a regra 4 proíbe. */
+function filaDoDia(){
   const h = hoje();
   const lista = [];
   dados.objectives.forEach(o => {
     if (!objetivoCompleto(o)) return;
     (o.revisoes || []).forEach(r => {
-      if (revisaoViva(r) && r.em <= h) lista.push({ o: o, r: r });
+      if (itemVivo(r) && r.em <= h) lista.push({ tipo: 'revisao', em: r.em, o: o, r: r });
     });
   });
-  lista.sort((a, b) => a.r.em.localeCompare(b.r.em));
+  dados.reflections.forEach(ref => {
+    const v = ref.verificacao;
+    if (itemVivo(v) && v.em <= h) lista.push({ tipo: 'verificacao', em: v.em, ref: ref, v: v });
+  });
+  lista.sort((a, b) => a.em.localeCompare(b.em) || a.tipo.localeCompare(b.tipo));
   return lista;
+}
+
+/* Mudanças que ele confirmou já fazer. É o número mais fundo que a app tem:
+   a retenção mede se o facto ficou, este mede se a prática mudou. */
+function mudancasConfirmadas(){
+  return dados.reflections.filter(r =>
+    r.verificacao && r.verificacao.feita && r.verificacao.resultado === 'faco').length;
 }
 
 /* O objetivo-exemplo sai de cena sozinho quando o primeiro objetivo real
@@ -1172,28 +1270,46 @@ function renderPasso(){
   const corpo = document.getElementById('passo-corpo');
   const vazio = document.getElementById('passo-vazio');
   const rev = document.getElementById('rev-corpo');
+  const ver = document.getElementById('ver-corpo');
   const rotulo = document.getElementById('passo-rotulo');
   document.getElementById('btn-passo-desfazer').hidden = !ultimoFeito;
-  // Opção A: uma fila só — havendo revisão vencida, é ela o trabalho do dia.
-  const devidas = revisoesAdiadas ? [] : revisoesDevidas();
+  // Opção A: uma fila só — havendo item vencido, é ele o trabalho do dia.
+  // Revisão e verificação partilham a superfície (o modo é o mesmo: «ficou?»)
+  // e trocam de corpo, porque as saídas são outras.
+  const devidas = filaAdiada ? [] : filaDoDia();
   if (devidas.length){
+    const alvo = devidas[0];
     corpo.hidden = true;
     vazio.hidden = true;
-    rev.hidden = false;
     document.getElementById('btn-passo-desfazer').hidden = true; // uma coisa de cada vez
     superficieDoCartao('rever');
-    rotulo.textContent = '↺ Rever de memória';
     document.getElementById('passo-progresso').textContent =
       devidas.length > 1 ? devidas.length + ' na fila' : '';
-    const alvo = devidas[0];
-    const fim = alvo.o.passos.map(p => p.feitoEm || '').sort().pop();
-    const quando = haQuantoTempo(fim);
-    document.getElementById('rev-obj').textContent =
-      'Concluíste' + (quando ? ' ' + quando : '') + ' — de memória, o essencial de:';
-    document.getElementById('rev-texto').textContent = alvo.o.titulo;
+    rev.hidden = alvo.tipo !== 'revisao';
+    ver.hidden = alvo.tipo !== 'verificacao';
+    if (alvo.tipo === 'revisao'){
+      rotulo.textContent = '↺ Rever de memória';
+      const fim = alvo.o.passos.map(p => p.feitoEm || '').sort().pop();
+      const quando = haQuantoTempo(fim);
+      document.getElementById('rev-obj').textContent =
+        'Concluíste' + (quando ? ' ' + quando : '') + ' — de memória, o essencial de:';
+      document.getElementById('rev-texto').textContent = alvo.o.titulo;
+    } else {
+      rotulo.textContent = '✓ Confirmar a mudança';
+      const quando = haQuantoTempo(alvo.ref.data);
+      // Citá-lo de volta, com as palavras dele, é o que ensina a escrever a
+      // frase melhor da próxima vez. Uma frase vaga lê-se mal aqui — e é
+      // esse desconforto que corrige, não uma validação no campo.
+      document.getElementById('ver-obj').textContent =
+        'Escreveste' + (quando ? ' ' + quando : '') + ' — já faz parte da tua prática?';
+      document.getElementById('ver-texto').textContent = alvo.ref.mudo;
+      document.getElementById('ver-etiq').innerHTML = alvo.ref.situacao
+        ? '<span class="etiq">' + esc(alvo.ref.situacao) + '</span>' : '';
+    }
     return;
   }
   rev.hidden = true;
+  ver.hidden = true;
   superficieDoCartao('passo');
   rotulo.textContent = 'Próximo passo';
   const o = passoAtual();
@@ -1268,27 +1384,37 @@ function renderTudo(){
 
   // painel — o que já rendeu (um zero não é informação: não se mostra)
   const ret = retencao();
-  const nFila = revisoesDevidas().length;
+  const nFila = filaDoDia().length;
   // Os números deste cartão são de sempre, não do ano: rotulá-los com o ano
   // faria a contagem «mudar de dono» a 1 de janeiro sem mudar de valor.
   document.getElementById('rend-periodo').textContent = 'até agora';
   // Três estados, não dois: dizer «fecha um objetivo» a quem já fechou um e
   // está à espera da revisão é a app a não reparar no que ele fez.
-  // Só objetivos completos alimentam a fila (revisoesDevidas) — prometer aqui
+  // Só objetivos completos alimentam a fila (filaDoDia) — prometer aqui
   // uma revisão que o cartão 1 nunca vai mostrar seria mentir ao utilizador.
+  // A promessa do vazio cobre os dois tipos de item: sem isto a app calava
+  // uma verificação já marcada e dizia «ainda sem revisões».
   const proxima = dados.objectives
     .filter(objetivoCompleto)
-    .reduce((a, o) => a.concat((o.revisoes || []).filter(revisaoViva).map(r => r.em)), [])
-    .sort()[0];
+    .reduce((a, o) => a.concat((o.revisoes || []).filter(itemVivo)
+      .map(r => ({ tipo: 'revisao', em: r.em }))), [])
+    .concat(dados.reflections.filter(r => itemVivo(r.verificacao))
+      .map(r => ({ tipo: 'verificacao', em: r.verificacao.em })))
+    .sort((a, b) => a.em.localeCompare(b.em))[0];
   document.getElementById('rend-corpo').innerHTML = ret.respondidas
     ? '<div class="cred"><b>' + ret.lembradas + ' de ' + ret.respondidas +
       '</b><span>' + (ret.respondidas === 1 ? 'recuperada' : 'recuperadas') +
       ' de memória à primeira</span></div>'
     : (proxima
-      ? '<div class="vazio">Revisão de memória marcada para ' + esc(proxima) + '.</div>'
+      ? '<div class="vazio">' + (proxima.tipo === 'revisao'
+          ? 'Revisão de memória marcada para ' : 'Verificação de mudança marcada para ') +
+        esc(proxima.em) + '.</div>'
       : '<div class="vazio">Ainda sem revisões — a primeira nasce quando fechares um objetivo.</div>');
   const stats = [];
   if (nFila) stats.push('<div class="stat"><b>' + nFila + '</b><span>na fila</span></div>');
+  const mud = mudancasConfirmadas();
+  if (mud) stats.push('<div class="stat"><b>' + mud + '</b><span>' +
+    (mud === 1 ? 'mudança confirmada' : 'mudanças confirmadas') + '</span></div>');
   if (dados.reflections.length) stats.push('<div class="stat"><b>' +
     dados.reflections.length + '</b><span>' +
     (dados.reflections.length === 1 ? 'reflexão' : 'reflexões') + '</span></div>');
@@ -1325,7 +1451,7 @@ function renderTudo(){
         const completo = objetivoCompleto(o);
         const dataFim = completo ? o.passos.map(p => p.feitoEm || '').sort().pop() : null;
         const proxRev = completo
-          ? (o.revisoes || []).filter(revisaoViva).map(r => r.em).sort()[0]
+          ? (o.revisoes || []).filter(itemVivo).map(r => r.em).sort()[0]
           : null;
         return '<div class="item"><div class="obj-cab"><b>' + esc(o.titulo) + '</b>' +
           '<button class="mini" type="button" data-editar="' + esc(o.id) + '">Editar</button></div>' +
@@ -1419,7 +1545,7 @@ function renderTudo(){
         '<div class="item item-atv"><div><small>' + esc(r.data || '') + '</small>' +
         (r.situacao ? '<div>' + esc(r.situacao) + '</div>' : '') +
         (r.aprendi ? '<div><b>Aprendi:</b> ' + esc(r.aprendi) + '</div>' : '') +
-        (r.mudo ? '<div><b>Mudo:</b> ' + esc(r.mudo) + '</div>' : '') + '</div>' +
+        (r.mudo ? '<div><b>Faço:</b> ' + esc(r.mudo) + '</div>' : '') + '</div>' +
         '<button class="x-atv" type="button" data-apagar-ref="' + esc(r.id) +
         '" aria-label="Apagar reflexão">✕</button></div>').join('')
     : '<div class="vazio">Ainda sem reflexões — três frases chegam.</div>';
@@ -1440,6 +1566,7 @@ function renderTudo(){
 
   renderPasso();
   renderEventoReflexao();
+  renderOferta();
   renderTriagem();
   renderRascunho();
 }
@@ -1710,8 +1837,10 @@ function importarJSON(ficheiro){
     // Tudo o que apontava para os dados antigos deixa de fazer sentido.
     ultimoFeito = null;
     ultimaDescartada = null;
+    eventoReflexao = null;
+    ofertaMudanca = null;
     editor = null;
-    revisoesAdiadas = false;
+    filaAdiada = false;
     triIndex = 0;
     const ok = guardar();
     renderTudo();
@@ -1818,7 +1947,7 @@ document.getElementById('btn-passo-desfazer').addEventListener('click', () => {
 });
 
 function concluirRevisao(resultado){
-  const devidas = revisoesAdiadas ? [] : revisoesDevidas();
+  const devidas = filaAdiada ? [] : filaDoDia();
   if (!devidas.length) return;
   const alvoO = devidas[0].o.id, alvoR = devidas[0].r.id;
   relerDados();
@@ -1843,8 +1972,58 @@ function concluirRevisao(resultado){
 document.getElementById('btn-rev-lembrei').addEventListener('click', () => concluirRevisao('lembrei'));
 document.getElementById('btn-rev-conferi').addEventListener('click', () => concluirRevisao('conferi'));
 document.getElementById('btn-rev-adiar').addEventListener('click', () => {
-  revisoesAdiadas = true; // sem culpa: volta amanhã, ou nesta sessão não volta
+  filaAdiada = true; // sem culpa: volta amanhã, ou nesta sessão não volta
   renderTudo();
+});
+
+/* Duas saídas, nenhuma delas reagenda (ver a nota em filaDoDia): «Já faço»
+   fecha o ciclo e conta; «Ainda não» abre a oferta de objetivo, que é onde
+   uma mudança por cumprir passa a ter passos. */
+function concluirVerificacao(resultado){
+  const fila = filaAdiada ? [] : filaDoDia();
+  if (!fila.length || fila[0].tipo !== 'verificacao') return;
+  const alvoRef = fila[0].ref.id;
+  relerDados();
+  const ref = dados.reflections.find(x => x.id === alvoRef);
+  const v = ref && ref.verificacao;
+  if (!v || v.feita){ renderTudo(); return; }
+  v.feita = true;
+  v.feitaEm = hoje();
+  v.resultado = resultado;
+  // Só a define; nunca a limpa. Responder ao item seguinte não pode fazer
+  // desaparecer uma oferta que ele ainda não decidiu — dispensá-la é escolha
+  // dele, no «Agora não».
+  if (resultado === 'ainda' && ref.mudo) ofertaMudanca = { texto: ref.mudo };
+  const ok = guardar();
+  renderTudo();
+  if (ok) toast(resultado === 'faco'
+    ? 'Mudança confirmada.'
+    : 'Saber que ainda não é informação, não é falha.');
+}
+document.getElementById('btn-ver-faco').addEventListener('click', () => concluirVerificacao('faco'));
+document.getElementById('btn-ver-ainda').addEventListener('click', () => concluirVerificacao('ainda'));
+document.getElementById('btn-ver-adiar').addEventListener('click', () => {
+  filaAdiada = true;
+  renderTudo();
+});
+
+document.getElementById('oferta-tipos').addEventListener('click', e => {
+  const b = e.target.closest('button[data-plano]');
+  if (!b || !ofertaMudanca) return;
+  const titulo = ofertaMudanca.texto;
+  ofertaMudanca = null;
+  relerDados();
+  const idNovo = novoId();
+  dados.objectives.push({ id: idNovo, titulo: titulo, passos: passosDoPlano(b.dataset.plano) });
+  removerExemploIntacto(idNovo);
+  const ok = guardar();
+  renderTudo();
+  if (ok) toast('Objetivo criado com ' + PLANOS[b.dataset.plano].passos.length +
+    ' passos. Afina-os quando quiseres.');
+});
+document.getElementById('btn-oferta-nao').addEventListener('click', () => {
+  ofertaMudanca = null;
+  renderOferta();
 });
 
 document.getElementById('cartao-evento').addEventListener('click', e => {
@@ -2149,7 +2328,10 @@ document.getElementById('btn-refletir').addEventListener('click', () => {
   const data = document.getElementById('ref-data').value || hoje();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(data)){ toast('Data inválida.'); return; }
   relerDados();
-  dados.reflections.push({ id: novoId(), data: data, situacao: situacao, aprendi: aprendi, mudo: mudo });
+  // Sem «faço» escrito não há nada para verificar — e null impede que a
+  // migração invente uma verificação a cada arranque.
+  dados.reflections.push({ id: novoId(), data: data, situacao: situacao, aprendi: aprendi,
+    mudo: mudo, verificacao: mudo ? novaVerificacao(data) : null });
   const ok = guardar();
   renderTudo();
   ['ref-situacao', 'ref-aprendi', 'ref-mudo'].forEach(id => { document.getElementById(id).value = ''; });
@@ -2198,7 +2380,10 @@ guardar(); // persiste a semente no primeiro arranque
 
 // Outra aba do mesmo navegador gravou: reler em vez de sobrescrever às cegas.
 window.addEventListener('storage', e => {
-  if (e.key === CHAVE) { ultimoFeito = null; ultimaDescartada = null; dados = carregar(); renderTudo(); }
+  if (e.key === CHAVE) {
+    ultimoFeito = null; ultimaDescartada = null; ofertaMudanca = null;
+    dados = carregar(); renderTudo();
+  }
 });
 
 if (!storageOk) avisoStorage();
@@ -2231,6 +2416,7 @@ document.addEventListener('visibilitychange', () => {
 
 renderChipsPlano(document.getElementById('tri-tipos'));
 renderChipsPlano(document.getElementById('passo-tipos'));
+renderChipsPlano(document.getElementById('oferta-tipos'));
 
 renderTudo();
 
